@@ -1,29 +1,22 @@
 `timescale 1ns / 1ps
-//////////////////////////////////////////////////////////////////////////////////
-// Company: 
-// Engineer: 
-// 
-// Create Date: 29.06.2026 16:46:18
-// Design Name: 
-// Module Name: fsm_controller
-// Project Name: 
-// Target Devices: 
-// Tool Versions: 
-// Description: 
-// 
-// Dependencies: 
-// 
-// Revision:
-// Revision 0.01 - File Created
-// Additional Comments:
-// 
-//////////////////////////////////////////////////////////////////////////////////
-
-`timescale 1ns / 1ps
+// -----------------------------------------------------------------------------
+// fsm_controller.v
+// 3-state Moore FSM for the street light.
+//
+//   DAY   (00)  lamp off
+//   NIGHT (01)  lamp on        (led_on = 1)
+//   FAULT (10)  lamp blinking  (led_blink = 1)
+//
+// sensor_fault has priority over ldr_dark in every state. When the fault
+// clears, the FSM goes straight to DAY or NIGHT depending on ldr_dark.
+// Outputs depend only on the state (Moore).
+//
+// Author: Sashinth M K
+// -----------------------------------------------------------------------------
 
 module fsm_controller (
     input  wire        clk,
-    input  wire        rst_n,
+    input  wire        rst_n,          // synchronous, active low -> DAY
     input  wire        ldr_dark,
     input  wire        sensor_fault,
     output reg  [1:0]  state,
@@ -37,7 +30,7 @@ module fsm_controller (
 
     reg [1:0] next_state;
 
-    // State register
+    // state register
     always @(posedge clk) begin
         if (!rst_n)
             state <= DAY;
@@ -45,7 +38,7 @@ module fsm_controller (
             state <= next_state;
     end
 
-    // Next-state logic
+    // next-state logic
     always @(*) begin
         next_state = state;
         case (state)
@@ -61,19 +54,18 @@ module fsm_controller (
                 if (!sensor_fault)
                     next_state = ldr_dark ? NIGHT : DAY;
             end
-            default: next_state = DAY;
+            default: next_state = DAY;      // 2'b11 is never used
         endcase
     end
 
-    // Output logic (Moore)
+    // output logic (Moore: state only)
     always @(*) begin
         led_on    = 1'b0;
         led_blink = 1'b0;
         case (state)
-            DAY:   begin led_on = 1'b0; led_blink = 1'b0; end
-            NIGHT: begin led_on = 1'b1; led_blink = 1'b0; end
-            FAULT: begin led_on = 1'b0; led_blink = 1'b1; end
-            default: begin led_on = 1'b0; led_blink = 1'b0; end
+            NIGHT:   led_on    = 1'b1;
+            FAULT:   led_blink = 1'b1;
+            default: ;
         endcase
     end
 

@@ -1,74 +1,73 @@
 `timescale 1ns / 1ps
-//////////////////////////////////////////////////////////////////////////////////
-// Company: 
-// Engineer: 
-// 
-// Create Date: 29.06.2026 16:56:00
-// Design Name: 
-// Module Name: pwm_gen
-// Project Name: 
-// Target Devices: 
-// Tool Versions: 
-// Description: 
-// 
-// Dependencies: 
-// 
-// Revision:
-// Revision 0.01 - File Created
-// Additional Comments:
-// 
-//////////////////////////////////////////////////////////////////////////////////
+// -----------------------------------------------------------------------------
+// pwm_gen.v
+// LED drive for the street light.
+//
+//   DAY    off
+//   NIGHT  PWM at DUTY_NIGHT/256 (230/256 = 89.8%)
+//   FAULT  blinks: BLINK_HALF clocks on, BLINK_HALF clocks off.
+//          During the on half the LED runs at DUTY_BLINK/256 (50%).
+//
+// PWM: 8-bit counter, 100 MHz / 256 = 390.6 kHz.
+// Blink: default BLINK_HALF = 50,000,000 -> 0.5 s on, 0.5 s off = 1 Hz.
+// The blink always starts with an on half when FAULT begins.
+//
+// pwm_out is registered, so the pin never sees a combinational glitch.
+//
+// Author: Sashinth M K
+// -----------------------------------------------------------------------------
 
-
-`timescale 1ns / 1ps
-
-module pwm_gen (
-    input  wire        clk,
-    input  wire        rst_n,
-    input  wire        led_on,       // from FSM: NIGHT state
-    input  wire        led_blink,    // from FSM: FAULT state
-    output reg         pwm_out       // to LED
+module pwm_gen #(
+    parameter DUTY_NIGHT = 230,           // out of 256
+    parameter DUTY_BLINK = 128,           // out of 256
+    parameter BLINK_HALF = 50_000_000     // clocks per on/off half of a blink
+) (
+    input  wire clk,
+    input  wire rst_n,
+    input  wire led_on,                   // from FSM: NIGHT
+    input  wire led_blink,                // from FSM: FAULT
+    output reg  pwm_out                   // to the LED driver
 );
 
-    // PWM counter: 8-bit = 256 steps
-    // At 100MHz: PWM frequency = 100MHz/256 = ~390kHz
-    localparam DUTY_NIGHT = 8'd230;  // ~90% duty cycle for NIGHT
-    localparam DUTY_BLINK = 8'd128;  // 50% duty cycle when blinking
+    localparam BW = (BLINK_HALF > 1) ? $clog2(BLINK_HALF) : 1;
+    localparam integer LAST = BLINK_HALF - 1;
+    localparam [BW-1:0] BLINK_LAST = LAST[BW-1:0];
 
-    // Blink divider: toggles every 2^23 clocks = ~12Hz at 100MHz
-    localparam BLINK_DIV  = 4;
+    reg [7:0]    pwm_counter;
+    reg [BW-1:0] blink_counter;
+    reg          blink_gate;              // 1 = on half of the blink
 
-    reg [7:0]          pwm_counter;
-    reg [BLINK_DIV:0]  blink_counter;
-    reg                blink_gate;   // 1 = blink ON half, 0 = blink OFF half
-
-    // PWM counter
+    // free-running PWM counter
     always @(posedge clk) begin
         if (!rst_n)
             pwm_counter <= 8'd0;
         else
-            pwm_counter <= pwm_counter + 1;
+            pwm_counter <= pwm_counter + 1'b1;
     end
 
-    // Blink divider
+    // blink timer, only runs in FAULT
     always @(posedge clk) begin
-        if (!rst_n) begin
+        if (!rst_n || !led_blink) begin
             blink_counter <= 0;
-            blink_gate    <= 1'b0;
+            blink_gate    <= 1'b1;        // first half is on
+        end else if (blink_counter == BLINK_LAST) begin
+            blink_counter <= 0;
+            blink_gate    <= ~blink_gate;
         end else begin
-            blink_counter <= blink_counter + 1;
-            blink_gate    <= blink_counter[BLINK_DIV];
+            blink_counter <= blink_counter + 1'b1;
         end
     end
 
-    // PWM output logic
-    always @(*) begin
-        if (!led_on && !led_blink)
-            pwm_out = 1'b0;                               // DAY: LED OFF
+    // registered output
+    always @(posedge clk) begin
+        if (!rst_n)
+            pwm_out <= 1'b0;
         else if (led_on)
-            pwm_out = (pwm_counter < DUTY_NIGHT);         // NIGHT: 90% PWM
+            pwm_out <= (pwm_counter < DUTY_NIGHT);
+        else if (led_blink)
+            pwm_out <= blink_gate && (pwm_counter < DUTY_BLINK);
         else
-            pwm_out = blink_gate && (pwm_counter < DUTY_BLINK); // FAULT: blink 50%
+            pwm_out <= 1'b0;
     end
 
 endmodule
