@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 380" width="900" height="380" font-family="Helvetica, Arial, sans-serif">
+  <title>Street light controller block diagram</title>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#333"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="900" height="380" fill="#ffffff"/>
+
+  <!-- top boundary -->
+  <rect x="120" y="30" width="660" height="300" rx="10" fill="#fafafa" stroke="#888" stroke-width="1.2" stroke-dasharray="7 5"/>
+  <text x="136" y="54" font-size="15" font-weight="bold" fill="#444">top</text>
+  <text x="136" y="72" font-size="12" fill="#777">thresholds, HOLD_CYCLES, BLINK_HALF</text>
+
+  <!-- ldr_sensor -->
+  <rect x="150" y="105" width="172" height="150" rx="8" fill="#e8f1fb" stroke="#1f5f9e" stroke-width="1.4"/>
+  <text x="236" y="133" font-size="16" font-weight="bold" text-anchor="middle" fill="#123d66">ldr_sensor</text>
+  <text x="236" y="158" font-size="12" text-anchor="middle" fill="#1f5f9e">2-flop input register</text>
+  <text x="236" y="178" font-size="12" text-anchor="middle" fill="#1f5f9e">dark: &lt;80 on, &#8805;100 off</text>
+  <text x="236" y="198" font-size="12" text-anchor="middle" fill="#1f5f9e">fault: &lt;10 or &gt;245</text>
+  <text x="236" y="218" font-size="12" text-anchor="middle" fill="#1f5f9e">hold time filter</text>
+  <text x="236" y="240" font-size="11" text-anchor="middle" fill="#557">(default 1 s)</text>
+
+  <!-- fsm_controller -->
+  <rect x="395" y="105" width="165" height="150" rx="8" fill="#efe9fa" stroke="#5a3ea8" stroke-width="1.4"/>
+  <text x="477" y="133" font-size="16" font-weight="bold" text-anchor="middle" fill="#33206b">fsm_controller</text>
+  <text x="477" y="160" font-size="12" text-anchor="middle" fill="#5a3ea8">Moore FSM</text>
+  <text x="477" y="184" font-size="12" text-anchor="middle" fill="#5a3ea8">DAY / NIGHT / FAULT</text>
+  <text x="477" y="208" font-size="12" text-anchor="middle" fill="#5a3ea8">fault has priority</text>
+
+  <!-- pwm_gen -->
+  <rect x="620" y="105" width="140" height="150" rx="8" fill="#fdf1dc" stroke="#b26a00" stroke-width="1.4"/>
+  <text x="690" y="133" font-size="16" font-weight="bold" text-anchor="middle" fill="#6b4000">pwm_gen</text>
+  <text x="690" y="160" font-size="12" text-anchor="middle" fill="#8a5300">390.6 kHz PWM</text>
+  <text x="690" y="182" font-size="12" text-anchor="middle" fill="#8a5300">NIGHT 230/256</text>
+  <text x="690" y="204" font-size="12" text-anchor="middle" fill="#8a5300">FAULT 1 Hz blink</text>
+  <text x="690" y="226" font-size="12" text-anchor="middle" fill="#8a5300">registered out</text>
+
+  <!-- inputs -->
+  <text x="108" y="174" font-size="13" text-anchor="end" fill="#333">ldr_raw[7:0]</text>
+  <path d="M112 170 H148" fill="none" stroke="#333" stroke-width="1.4" marker-end="url(#a)"/>
+  <text x="108" y="300" font-size="13" text-anchor="end" fill="#333">clk, rst_n</text>
+  <path d="M112 296 H200 M200 296 V257" fill="none" stroke="#333" stroke-width="1.2"/>
+  <path d="M200 296 H440 V257" fill="none" stroke="#333" stroke-width="1.2"/>
+  <path d="M440 296 H690 V257" fill="none" stroke="#333" stroke-width="1.2"/>
+  <text x="300" y="316" font-size="11" fill="#777">(to all three blocks)</text>
+
+  <!-- ldr -> fsm -->
+  <path d="M322 160 H393" fill="none" stroke="#333" stroke-width="1.4" marker-end="url(#a)"/>
+  <text x="358" y="152" font-size="11" text-anchor="middle" fill="#333">ldr_dark</text>
+  <path d="M322 205 H393" fill="none" stroke="#333" stroke-width="1.4" marker-end="url(#a)"/>
+  <text x="358" y="197" font-size="11" text-anchor="middle" fill="#333">sensor_fault</text>
+
+  <!-- fsm -> pwm -->
+  <path d="M560 160 H618" fill="none" stroke="#333" stroke-width="1.4" marker-end="url(#a)"/>
+  <text x="589" y="152" font-size="11" text-anchor="middle" fill="#333">led_on</text>
+  <path d="M560 205 H618" fill="none" stroke="#333" stroke-width="1.4" marker-end="url(#a)"/>
+  <text x="589" y="197" font-size="11" text-anchor="middle" fill="#333">led_blink</text>
+
+  <!-- outputs -->
+  <path d="M760 180 H840" fill="none" stroke="#333" stroke-width="1.4" marker-end="url(#a)"/>
+  <text x="846" y="184" font-size="13" fill="#333">pwm_out</text>
+  <path d="M520 105 V88 H840" fill="none" stroke="#333" stroke-width="1.4" marker-end="url(#a)"/>
+  <text x="846" y="92" font-size="13" fill="#333">state[1:0]</text>
+</svg>

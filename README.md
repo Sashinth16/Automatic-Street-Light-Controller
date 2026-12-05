@@ -1,314 +1,197 @@
+# Automatic Street Light Controller in Verilog
 
-# Automatic Street Light Controller — FSM-Based Verilog Design
+[![simulate](https://github.com/Sashinth16/Automatic-Street-Light-Controller/actions/workflows/simulate.yml/badge.svg)](https://github.com/Sashinth16/Automatic-Street-Light-Controller/actions/workflows/simulate.yml)
 
-**Platform:** Xilinx Vivado | **Language:** Verilog HDL | **Clock:** 100 MHz  
-**Author:** Sashinth M K | B.Tech Electrical Engineering, 2nd Year | IIT Kharagpur
+A street light controller written in Verilog for a 100 MHz FPGA clock. It reads an 8-bit light level from an LDR sensor, turns the lamp on at dusk and off at sunrise, dims it with PWM, and blinks it if the sensor reading goes out of range. Developed in Xilinx Vivado, checked by self-checking testbenches that also run in Icarus Verilog on every push.
 
----
+The core is a 3-state Moore FSM (DAY, NIGHT, FAULT). Most of the engineering is in front of it: hysteresis and a hold-time filter so the lamp doesn't flicker when the light level is noisy at sunset.
 
-## Overview
+![Block diagram](docs/images/block_diagram.svg)
 
-A fully synthesizable, simulation-verified automatic street light controller designed using a **3-state Moore Finite State Machine** in Verilog. The system reads ambient light via an LDR sensor interface, drives an LED through a PWM generator, and handles sensor fault conditions — all verified through behavioral simulation on Xilinx Vivado.
+## At a glance
 
-Built as a structured HDL design exercise covering sensor interfacing, FSM design, PWM generation, and hierarchical module integration.
+| | |
+|---|---|
+| Input | 8-bit light reading, 0 = dark, 255 = bright sun |
+| Turns on | reading below 80, held for 1 s |
+| Turns off | reading at or above 100, held for 1 s (80 to 100 is the hysteresis band) |
+| Sensor fault | reading below 10 (open/dead) or above 245 (shorted), held for 1 s |
+| Lamp at night | PWM, 230/256 = 89.8% duty, 390.6 kHz |
+| Lamp in fault | blinks at 1 Hz (0.5 s on at 50% PWM, 0.5 s off) |
+| FSM | Moore, 3 states, fault has priority, synchronous active-low reset |
+| Size | ~31 LUTs, 108 flip-flops on 7-series (Yosys estimate) |
+| Verification | 5 self-checking testbenches, FSM checked against a reference model for 5000+ clocks |
 
----
+All thresholds and times are parameters on `top`.
 
-## System Architecture
+## Why the filter matters
 
-```
-                    ┌─────────────────────────────────────────────┐
-                    │                  top.v                      │
-                    │                                             │
-  ldr_raw[7:0] ───► │  ┌─────────────┐    ┌─────────────────┐   │
-                    │  │  ldr_sensor │    │  fsm_controller │   │
-                    │  │             │    │                 │   │
-                    │  │  DARK_THRESH│───►│  DAY  → NIGHT  │   │
-                    │  │   = 80      │    │  NIGHT → FAULT  │   │
-                    │  │  FAULT_LOW  │    │  FAULT → DAY   │   │
-                    │  │   = 10      │    │                 │   │
-                    │  │  FAULT_HIGH │    └────────┬────────┘   │
-                    │  │   = 245     │             │led_on       │
-                    │  └─────────────┘             │led_blink    │
-                    │         │ldr_dark             ▼            │
-                    │         │sensor_fault  ┌─────────────┐    │──► pwm_out
-                    │         └─────────────►│   pwm_gen   │    │
-                    │                        │             │    │──► state[1:0]
-                    │                        │ NIGHT: 90%  │    │
-                    │                        │ FAULT: blink│    │
-                    │                        └─────────────┘    │
-                    └─────────────────────────────────────────────┘
-```
+Same noisy sunset (light falling from ~120 to ~60 with ±10 of ADC noise) into two configurations of this design. Without hysteresis and a hold time, which is how the first version of this project worked, the controller flips between DAY and NIGHT **675 times**. With them it switches **once**.
 
----
+![Dusk comparison](docs/images/dusk_comparison.png)
 
-## FSM State Diagram
+On a real pole that's the difference between a lamp that switches on at sunset and one that flickers for several minutes. The plot uses a 64-clock hold time so it fits on screen; the real default is 1 second.
 
-```
-                         sensor_fault
-              ┌──────────────────────────────┐
-              │                              │
-              ▼          ldr_dark            │
-         ┌─────────┐ ──────────────────► ┌──────────┐
-         │   DAY   │                     │  NIGHT   │
-         │ LED OFF │ ◄────────────────── │  LED ON  │
-         └─────────┘    !ldr_dark        │  90% PWM │
-              │                          └──────────┘
-              │ sensor_fault                  │
-              │                               │ sensor_fault
-              ▼                               ▼
-         ┌─────────────────────────────────────────┐
-         │                 FAULT                   │
-         │           LED BLINK (50% PWM)           │
-         └─────────────────────────────────────────┘
-                    │                    │
-          !fault + bright      !fault + dark
-                    │                    │
-                    ▼                    ▼
-                  DAY                 NIGHT
+## One simulated night
+
+`tb_top` takes the controller through a full cycle: daylight, a noisy dusk (ignored), night, a single bad ADC sample (ignored), the sensor dying (FAULT, blinking), the sensor recovering in the dark (back to NIGHT), a reading of 95 inside the hysteresis band (stays NIGHT), sunrise, a shorted sensor, and recovery.
+
+![One simulated night](docs/images/night_cycle.png)
+
+The bottom row is the lamp brightness: PWM averaged over one 256-clock period. In FAULT you can see the on half (50%) and the off half of the blink. Times are scaled down for simulation (`HOLD_CYCLES = 16`, `BLINK_HALF = 2048`).
+
+## Design
+
+### ldr_sensor
+
+Turns the raw reading into two flags, `ldr_dark` and `sensor_fault`.
+
+- **Input register:** the reading passes through two flip-flops first. On a board it comes from switches or an ADC, not from this clock domain.
+- **Hysteresis:** the dark threshold depends on the current output. While bright it goes dark below `DARK_ON` (80). While dark it only goes bright again at `DARK_OFF` (100). Noise around a single threshold can't toggle it.
+- **Hold time:** a flag only changes after the new condition has been true for `HOLD_CYCLES` clocks in a row (default 100,000,000 = 1 s). Any shorter glitch resets the counter.
+- **Fault:** `sensor_fault` uses the same hold time. Readings of 10 and 245 are still valid; 9 and 246 are faults.
+
+With `HOLD_CYCLES = 1` and `DARK_OFF = DARK_ON` the module behaves exactly like the first version. `tb_dusk_compare` uses that configuration as its "no filter" case.
+
+### fsm_controller
+
+```mermaid
+stateDiagram-v2
+    [*] --> DAY
+    DAY --> NIGHT: ldr_dark
+    DAY --> FAULT: sensor_fault
+    NIGHT --> DAY: not ldr_dark
+    NIGHT --> FAULT: sensor_fault
+    FAULT --> NIGHT: fault clears, dark
+    FAULT --> DAY: fault clears, bright
 ```
 
-| State | Encoding | `led_on` | `led_blink` | Condition |
-|-------|----------|----------|-------------|-----------|
-| DAY   | `2'b00`  | 0        | 0           | `ldr_raw ≥ 80`, no fault |
-| NIGHT | `2'b01`  | 1        | 0           | `ldr_raw < 80`, no fault |
-| FAULT | `2'b10`  | 0        | 1           | `ldr_raw < 10` or `> 245` |
+| State | Code | `led_on` | `led_blink` | Lamp |
+|---|---|---|---|---|
+| DAY | `00` | 0 | 0 | off |
+| NIGHT | `01` | 1 | 0 | 89.8% PWM |
+| FAULT | `10` | 0 | 1 | 1 Hz blink |
 
----
+- Moore machine: outputs depend only on the state, so the lamp can't glitch when an input changes mid-cycle.
+- Two blocks: a state register and combinational next-state logic.
+- `sensor_fault` wins over `ldr_dark` in every state. When the fault clears, the FSM goes straight to whichever of DAY or NIGHT matches the light.
+- Vivado recognises it as an FSM and re-encodes it one-hot (see the synthesis log in `docs/vivado/`).
 
-## Module Breakdown
+### pwm_gen
 
-### `ldr_sensor.v` — LDR Sensor Interface
-Converts 8-bit raw ADC reading to digital control signals.
+- **PWM:** 8-bit free-running counter, 100 MHz / 256 = 390.6 kHz. The lamp is on while the counter is below the duty value.
+- **Blink:** a separate counter toggles a gate every `BLINK_HALF` clocks (default 50,000,000 = 0.5 s), giving a 1 Hz blink. The counter is held in reset outside FAULT, so every fault blink starts with an on half.
+- **Output:** `pwm_out` is registered, so the pin can't see a combinational glitch.
 
-| Parameter | Value | Meaning |
-|-----------|-------|---------|
-| `DARK_THRESH` | 80 | Below this → Night mode |
-| `FAULT_LOW` | 10 | Sensor disconnected / dead |
-| `FAULT_HIGH` | 245 | Sensor shorted |
+## Verification
 
-```
-ldr_raw[7:0] ──► [ Threshold Comparator ] ──► ldr_dark
-                 [ Fault Detector       ] ──► sensor_fault
-```
+Every testbench checks its own results and ends with `RESULT: PASS` or `RESULT: FAIL`. The CI badge runs all of them on each push.
 
-- Registered outputs — glitch-free, synchronous to clock
-- Fault detection takes priority over dark detection
-- `ldr_raw < 10` AND `ldr_raw > 245` both assert `sensor_fault`
+| Testbench | What it checks | Result |
+|---|---|---|
+| `tb_ldr_sensor` | both thresholds and their boundaries (79/80, 99/100, 9/10, 245/246), hysteresis, short dips and spikes ignored, noisy dusk | 17 / 17 |
+| `tb_fsm_controller` | DUT compared to a reference model every clock: a directed sequence through all 6 transitions, then 5000 random clocks, plus reset; also checks every transition was hit | 5040 clocks, 0 mismatches |
+| `tb_pwm_gen` | DAY 0 high clocks, NIGHT exactly 1840 of 2048 (8 × 230), FAULT on/off halves, blink half-period exactly `BLINK_HALF` | 10 / 10 |
+| `tb_top` | the full night above: state at each step, lamp duty in each state, noise and a single glitch ignored | 14 / 14 |
+| `tb_dusk_compare` | the same noisy sunset into the filtered and unfiltered configurations | 675 vs 1 changes |
 
----
+Full output is in [`sim/logs/`](sim/logs).
 
-### `fsm_controller.v` — 3-State Moore FSM
-Core control logic. Outputs depend only on current state (Moore machine).
+### What the first version got wrong
 
-```verilog
-// State Encoding
-localparam DAY   = 2'b00;
-localparam NIGHT = 2'b01;
-localparam FAULT = 2'b10;
-```
+The first version simulated fine in Vivado (screenshots in [`docs/vivado/`](docs/vivado), files starting with `v1_`), but the testbenches only drove inputs and didn't check anything. Measuring the outputs found three problems:
 
-- Two always blocks: state register (sequential) + next-state logic (combinational)
-- FAULT has highest priority in state transitions
-- Safe recovery: FAULT exits to correct state based on `ldr_dark` value
-- Synchronous active-low reset → defaults to DAY
+1. **The fault "blink" was not visible.** The code comment said the blink toggles every 2²³ clocks (about 12 Hz), but `BLINK_DIV = 4` made it toggle every 16 clocks: a 3.1 MHz chop, faster than the PWM itself. On a real LED it would just look dim. The bursts in `v1_pwm_gen_fast_blink.png` are microseconds apart. Now it's a 1 Hz blink.
+2. **Flicker at dusk.** With one threshold and no delay, a reading hovering around 80 switched state on almost every clock (675 changes in the test above).
+3. **A single bad sample triggered FAULT.** One 10 ns spike in the reading sent the lamp into FAULT for a cycle.
 
----
+The FSM itself didn't change. More detail, including why, is in [docs/design_notes.md](docs/design_notes.md).
 
-### `pwm_gen.v` — PWM Generator
-Generates PWM signal for LED brightness control and fault blinking.
-
-| Mode | Duty Cycle | Mechanism |
-|------|-----------|-----------|
-| DAY | 0% | Output forced low |
-| NIGHT | ~90% | 8-bit counter vs `DUTY_NIGHT = 230` |
-| FAULT | 50% gated | 8-bit counter vs `DUTY_BLINK = 128`, gated by blink divider |
+## Repository layout
 
 ```
-pwm_counter[7:0]: 0 ──────────────── 230 ──── 255
-                  │████████████████████│       │
-                  │     HIGH (90%)     │  LOW  │
-                                       ▲
-                               DUTY_NIGHT threshold
+rtl/                       synthesizable design
+  ldr_sensor.v             input register, hysteresis, hold-time filter, fault range
+  fsm_controller.v         3-state Moore FSM
+  pwm_gen.v                PWM and 1 Hz fault blink
+  top.v                    connects the three, all parameters pass through
+tb/                        self-checking testbenches
+  tb_ldr_sensor.v
+  tb_fsm_controller.v      checks against a reference model
+  tb_pwm_gen.v
+  tb_top.v                 one simulated night
+  tb_dusk_compare.v        filtered vs unfiltered on the same input
+fpga/
+  street_light_basys3.v    board demo: switches = light level, LED0 = lamp
+  basys3.xdc               pin constraints for the Digilent Basys 3
+sim/logs/                  reference output of every testbench
+scripts/
+  plot_waveforms.py        draws the figures from the simulation VCDs
+docs/
+  design_notes.md          decisions, trade-offs and the v1 problems
+  images/                  block diagram and figures
+  vivado/                  Vivado screenshots and reports from the first version
+Makefile                   make / make top / make wave
 ```
 
-- PWM frequency = 100MHz / 256 = **~390 kHz**
-- Blink gate toggled by `blink_counter[4]` — visible blink rate in simulation
+## Running it
 
----
+### Icarus Verilog (any OS, a few seconds)
 
-### `top.v` — System Integration
-Wires all three modules together. Clean hierarchical instantiation.
-
-```
-Inputs  : clk, rst_n, ldr_raw[7:0]
-Outputs : pwm_out, state[1:0]
+```bash
+sudo apt install iverilog        # or: brew install icarus-verilog
+make                             # all testbenches
+make top                         # just one: ldr, fsm, pwm, top, dusk
+make wave                        # redraw docs/images/*.png (needs matplotlib)
 ```
 
-Internal wires: `ldr_dark`, `sensor_fault`, `led_on`, `led_blink`
+### Vivado
 
----
+1. Create an RTL project (any 7-series part; Basys 3 is `xc7a35tcpg236-1`).
+2. Add `rtl/*.v` as design sources and `tb/*.v` as simulation sources.
+3. Right-click a testbench, then **Set as Top**, then **Run Behavioral Simulation**.
+4. In the Tcl console, enter `run all`. Each testbench stops itself with `$finish` and prints its result.
 
-## File Structure
+To get a VCD as well, enter this in the Tcl console before launching:
 
-```
-auto-street-light-controller/
-│
-├── src/
-│   ├── ldr_sensor.v          # LDR sensor interface with fault detection
-│   ├── fsm_controller.v      # 3-state Moore FSM — core control logic
-│   ├── pwm_gen.v             # PWM generator for LED brightness + blink
-│   └── top.v                 # Top-level integration module
-│
-├── sim/
-│   ├── tb_ldr_sensor.v       # LDR sensor testbench — threshold + fault tests
-│   ├── tb_fsm_controller.v   # FSM testbench — all 6 transition tests
-│   ├── tb_pwm_gen.v          # PWM testbench — DAY/NIGHT/FAULT waveforms
-│   └── tb_street_light.v     # Integrated top-level testbench
-│
-├── screenshots/
-│   ├── fsm_state_transitions.png
-│   ├── ldr_sensor_verified.png
-│   ├── pwm_verified.png
-│   └── full_system_simulation.png
-│
-└── README.md
+```tcl
+set_property -name {xsim.simulate.xsim.more_options} -value {-testplusarg vcd} -objects [get_filesets sim_1]
 ```
 
----
+## On a board
 
-## Simulation Results
+`fpga/street_light_basys3.v` puts the controller on a Basys 3. The 8 slide switches stand in for the light sensor, and LED0 is the lamp. The hold time is shortened to 0.5 s so it reacts quickly.
 
-### FSM State Transitions — `tb_fsm_controller`
+| Switches `sw[7:0]` | Reading | Result |
+|---|---|---|
+| `1100_1000` | 200 | DAY, LED0 off |
+| `0011_0010` | 50 | NIGHT, LED0 on |
+| `0101_1010` | 90 | inside the band, keeps the last state |
+| `0000_0101` | 5 | FAULT, LED0 blinks |
+| `1111_1010` | 250 | FAULT, LED0 blinks |
 
-All 6 state transitions verified at 100 MHz:
+LED15 and LED14 show the FSM state (`00` DAY, `01` NIGHT, `10` FAULT), and the centre button resets. This wrapper builds and lints cleanly, but **I haven't run it on hardware yet**.
 
-```
-t=0ns    : RESET  → DAY   (state=00, led_on=0, led_blink=0) ✓
-t=40ns   : DAY    → NIGHT (ldr_dark=1)                      ✓
-t=130ns  : NIGHT  → FAULT (sensor_fault=1)                  ✓
-t=210ns  : FAULT  → NIGHT (fault clears, still dark)        ✓
-t=255ns  : NIGHT  → DAY   (ldr_dark=0)                      ✓
-t=290ns  : DAY    → FAULT (sensor_fault=1)                  ✓
-t=370ns  : FAULT  → DAY   (fault clears, still bright)      ✓
-```
+## Resource use
 
-### LDR Sensor — `tb_ldr_sensor`
+| Version | LUTs | Flip-flops | Source |
+|---|---|---|---|
+| First version | 18 | 19 | Vivado synthesis, `docs/vivado/v1_utilization.rpt` |
+| Current | ~31 | ~108 | Yosys `synth_xilinx` estimate |
 
-| Input | ldr_dark | sensor_fault | Result |
-|-------|----------|--------------|--------|
-| 200   | 0        | 0            | ✅ DAY — normal bright |
-| 50    | 1        | 0            | ✅ NIGHT — dark |
-| 80    | 0        | 0            | ✅ Boundary — threshold not crossed |
-| 79    | 1        | 0            | ✅ One below — NIGHT triggers |
-| 5     | 1        | 1            | ✅ FAULT LOW — sensor dead |
-| 250   | 0        | 1            | ✅ FAULT HIGH — sensor shorted |
-| 180   | 0        | 0            | ✅ Recovery — back to DAY |
+Most of the extra flip-flops are the 1-second hold counters (27 bits each for the dark and fault filters) and the 0.5 s blink counter. It's still a tiny fraction of even the smallest Artix-7.
 
-### PWM Generator — `tb_pwm_gen`
+## Known limitations
 
-| Phase | `pwm_out` behaviour | Verified |
-|-------|---------------------|----------|
-| DAY | Flat 0 — no pulses | ✅ |
-| NIGHT | Dense pulses — 90% duty cycle | ✅ |
-| FAULT | Gated pulse bursts — blink visible | ✅ |
+- 390.6 kHz PWM suits an FPGA LED, but a real lamp driven through a MOSFET would normally use 1 to 20 kHz to keep switching losses down. That needs a prescaler on the PWM counter.
+- The light reading is a parallel 8-bit input. A real build would read the LDR through an ADC, for example the Artix-7's built-in XADC.
+- The two hold counters could share one slow tick (for example 1 kHz) to save about 30 flip-flops.
+- Only on/off and fault. No time-of-day dimming or motion sensing.
 
-### Integrated System — `tb_street_light`
+## Author
 
-Full end-to-end sequence verified: `ldr_raw` drives FSM through all states, `pwm_out` responds correctly across the complete test sequence.
+**Sashinth M K**  
+B.Tech, Electrical Engineering, IIT Kharagpur  
+[github.com/Sashinth16](https://github.com/Sashinth16)
 
----
-
-## How to Run in Xilinx Vivado
-
-**1. Create Project**
-```
-File → New Project → RTL Project → Verilog
-Board: Any (simulation only — no constraints needed)
-```
-
-**2. Add Sources**
-```
-Add Sources → Add or create design sources
-→ ldr_sensor.v, fsm_controller.v, pwm_gen.v, top.v
-
-Add Sources → Add or create simulation sources
-→ tb_street_light.v (set as top for simulation)
-```
-
-**3. Set Simulation Runtime**
-```
-Simulation Settings → Simulation tab
-→ xsim.simulate.runtime = 30000ns
-```
-
-**4. Run Simulation**
-```
-Flow Navigator → Run Simulation → Run Behavioral Simulation
-```
-
-**5. Add Waveform Signals**
-```
-In waveform window, add:
-- clk, rst_n
-- ldr_raw       [Radix: Unsigned Decimal]
-- state[1:0]    [Radix: Unsigned Decimal]
-- pwm_out
-```
-
-**6. Zoom and Verify**
-```
-Zoom Fit → verify state transitions 0→1→2→1→0→2→0
-Zoom into NIGHT region → verify 90% PWM duty cycle
-Zoom into FAULT region → verify blink gating pattern
-```
-
----
-
-## Design Decisions
-
-**Why Moore FSM over Mealy?**  
-Outputs depend only on current state — no combinational path from input to output. Cleaner timing, no glitches on output transitions, easier to verify.
-
-**Why synchronous reset?**  
-Xilinx FPGAs infer flip-flops more efficiently with synchronous reset. Avoids asynchronous glitches during power-up.
-
-**Why registered LDR outputs?**  
-Raw comparator outputs are combinational and can glitch with noisy ADC values. Registering `ldr_dark` and `sensor_fault` gives the FSM clean, stable inputs on every clock edge.
-
-**Why 8-bit PWM counter?**  
-256 steps gives fine enough brightness resolution for LED dimming. At 100 MHz: PWM frequency = ~390 kHz, well above human flicker perception (~60 Hz) and most LED driver requirements.
-
----
-
-## Technical Specifications
-
-| Parameter | Value |
-|-----------|-------|
-| Clock Frequency | 100 MHz |
-| Reset | Active-low, synchronous |
-| LDR ADC Width | 8-bit (0–255) |
-| Night Threshold | < 80 |
-| Fault Range | < 10 or > 245 |
-| PWM Resolution | 8-bit (256 steps) |
-| PWM Frequency | ~390 kHz |
-| NIGHT Duty Cycle | ~90% (230/256) |
-| FAULT Duty Cycle | 50% gated |
-| FSM Type | Moore |
-| FSM States | 3 (DAY, NIGHT, FAULT) |
-
----
-
-## Skills Demonstrated
-
-- Finite State Machine design (Moore) in synthesizable Verilog
-- Hierarchical module design and integration
-- PWM generation with variable duty cycle
-- Sensor interface design with fault detection
-- Testbench writing — stimulus generation and output verification
-- Xilinx Vivado simulation and waveform analysis
-- Clean HDL coding practices — parameterized thresholds, default state handling, combinational sensitivity lists
-
----
-
-*Simulated and verified on Xilinx Vivado 2023. All modules written in synthesizable Verilog-2001.*
+MIT licence, see [LICENSE](LICENSE).
