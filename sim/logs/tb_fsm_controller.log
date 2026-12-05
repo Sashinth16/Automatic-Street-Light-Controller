@@ -1,0 +1,6 @@
+------------------------------------------------------
+ tb_fsm_controller
+------------------------------------------------------
+      transitions seen: D->N 319  D->F 600  N->D 340  N->F 645  F->D 578  F->N 667
+RESULT: PASS (5040 clocks checked against the model)
+tb/tb_fsm_controller.v:139: $finish called at 50460000 (1ps)

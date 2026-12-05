@@ -1,0 +1,15 @@
+------------------------------------------------------
+ tb_pwm_gen  (BLINK_HALF = 1024)
+------------------------------------------------------
+PASS  DAY high clocks in 2048: 0
+PASS  NIGHT high clocks in 2048 (8 x 230): 1840
+PASS  FAULT on  half 1 (4 x 128): 511
+PASS  FAULT off half 1: 1
+PASS  FAULT on  half 2: 511
+PASS  FAULT off half 2: 1
+PASS  FAULT on  half 3: 511
+PASS  FAULT off half 3: 1
+PASS  blink half-period in clocks: 1024
+PASS  back to DAY high clocks in 1024: 0
+RESULT: PASS (10 tests)
+tb/tb_pwm_gen.v:115: $finish called at 143470000 (1ps)

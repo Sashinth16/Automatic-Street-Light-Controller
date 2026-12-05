@@ -1,0 +1,22 @@
+------------------------------------------------------
+ tb_ldr_sensor  (HOLD_CYCLES = 8)
+------------------------------------------------------
+PASS  200: bright, no fault
+PASS  80: exactly DARK_ON is still bright
+PASS  6-clock dip to 50 ignored
+PASS  79 held: goes dark
+PASS  90 while dark: stays dark
+PASS  99 while dark: stays dark
+PASS  100 held: back to bright
+PASS  90 while bright: stays bright
+PASS  noisy dusk 76..84 for 3000 clocks: 1 change(s)
+PASS  150: settle bright
+PASS  6-clock spike to 5 ignored
+PASS  10: lowest valid reading, dark
+PASS  9 held: fault (and dark)
+PASS  50: fault clears, still dark
+PASS  245: highest valid reading
+PASS  246 held: fault
+PASS  200: fault clears
+RESULT: PASS (17 tests)
+tb/tb_ldr_sensor.v:118: $finish called at 35260000 (1ps)

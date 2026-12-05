@@ -1,0 +1,33 @@
+# simulation output
+sim/build/
+*.vcd
+*.vvp
+*.fst
+
+# Vivado project and run files
+*.xpr
+*.cache/
+*.hw/
+*.ip_user_files/
+*.runs/
+*.sim/
+*.gen/
+*.srcs/
+.Xil/
+*.jou
+*.log
+*.str
+*.wdb
+xsim.dir/
+vivado_pid*.zip
+
+# keep the committed reference logs
+!sim/logs/*.log
+
+# editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+__pycache__/

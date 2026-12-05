@@ -1,0 +1,19 @@
+------------------------------------------------------
+ tb_top  (HOLD_CYCLES = 16, BLINK_HALF = 2048)
+------------------------------------------------------
+PASS  daylight (200): DAY
+PASS  lamp off in DAY, high clocks (0)
+PASS  noisy dusk 72..92: state changes (0)
+PASS  dark (50): NIGHT
+PASS  lamp at 230/256 in NIGHT, high clocks (1840)
+PASS  1-clock glitch to 3: state changes (0)
+PASS  sensor dead (5): FAULT
+PASS  FAULT on half, high clocks (1001)
+PASS  FAULT off half, high clocks (23)
+PASS  sensor back, still dark: NIGHT
+PASS  95 (inside 80..100 band): still NIGHT
+PASS  sunrise (200): DAY
+PASS  sensor shorted (250): FAULT
+PASS  sensor back, bright: DAY
+RESULT: PASS (14 tests)
+tb/tb_top.v:155: $finish called at 174140000 (1ps)

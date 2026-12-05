@@ -1,0 +1,7 @@
+------------------------------------------------------
+ tb_dusk_compare  (same noisy sunset, two configurations)
+------------------------------------------------------
+      no filter (first version) : 675 state changes
+      hysteresis + hold time    : 1 state changes
+RESULT: PASS
+tb/tb_dusk_compare.v:92: $finish called at 69050000 (1ps)
